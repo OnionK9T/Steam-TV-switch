@@ -216,12 +216,22 @@ if (-not $onTv) {
     Start-Process 'steam://open/bigpicture'
 
     if (-not $NoGuard) {
-        Start-Process powershell -ArgumentList @(
-            '-NoProfile', '-ExecutionPolicy', 'Bypass',
-            '-File', ('"{0}"' -f (Join-Path $PSScriptRoot 'Guard-TV.ps1')),
-            '-TvId', $tvId, '-PcId', $pcId
-        ) -WindowStyle Hidden
-        Write-Host '      watchdog armed: monitor comes back if the TV drops' -ForegroundColor DarkGray
+        # Start-Process builds a child environment dictionary and dies on the
+        # NO_PROXY/no_proxy duplicate-key bug on some machines, so start the
+        # watchdog through ProcessStartInfo instead.
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = 'powershell.exe'
+        $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -TvId {1} -PcId {2}' -f (Join-Path $PSScriptRoot 'Guard-TV.ps1'), $tvId, $pcId
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.WorkingDirectory = $PSScriptRoot
+        try {
+            [void][System.Diagnostics.Process]::Start($psi)
+            Write-Host '      watchdog armed: monitor comes back if the TV drops' -ForegroundColor DarkGray
+        }
+        catch {
+            Write-Host ('      watchdog could not start: {0}' -f $_.Exception.Message) -ForegroundColor DarkYellow
+        }
     }
 
     Write-Host 'Done. Run again (or -ForcePc) to go back.' -ForegroundColor Green
