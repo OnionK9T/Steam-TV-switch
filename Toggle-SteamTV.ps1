@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Move Steam Big Picture onto a TV (or back to the desktop monitor), leaving
   exactly one display active.
@@ -66,10 +66,25 @@ param(
     [string]$PcAudio = '',
     [int]$WaitSeconds = 3,
     [switch]$NoAudio,
+    [switch]$NoGuard,
     [switch]$DryRun
 )
 
 $ErrorActionPreference = 'Stop'
+
+# A switch takes several seconds; a second press while one is running would
+# interleave two /extend + SetDisplayConfig sequences and leave both screens on.
+# Grab the lock before Add-Type (C# compilation costs 2-4s) so a rapid second
+# press is rejected even while the first process is still warming up.
+$script:switchMutex = New-Object System.Threading.Mutex($false, 'Global\SteamTVSwitch')
+$gotLock = $false
+try { $gotLock = $script:switchMutex.WaitOne(0) }
+catch [System.Threading.AbandonedMutexException] { $gotLock = $true }
+if (-not $gotLock) {
+    Write-Host 'Another switch is already running; this press was ignored.' -ForegroundColor Yellow
+    exit 0
+}
+
 Add-Type -Path (Join-Path $PSScriptRoot 'lib\DispInfo.cs')
 Add-Type -Path (Join-Path $PSScriptRoot 'lib\DisplayConfig.cs')
 
@@ -106,6 +121,31 @@ function Get-ActiveIds {
         if ($line -match 'id=(\d+)') { $ids += [uint32]$matches[1] }
     }
     return $ids
+}
+
+# DisplaySwitch.exe returns immediately; the actual topology change lands later.
+# Waiting a fixed number of seconds races with it, and the /extend can even
+# arrive AFTER SetDisplayConfig, re-lighting the screen we just turned off.
+function Wait-TargetActive([uint32]$id, [int]$seconds = 10) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $deadline) {
+        if ((Get-ActiveIds) -contains $id) { return $true }
+        Start-Sleep -Milliseconds 250
+    }
+    return $false
+}
+
+# SetDisplayConfig can report success while the other output is still up for a
+# moment, so verify and retry once instead of trusting the return code alone.
+function Set-Only([uint32]$id) {
+    $result = 'not attempted'
+    for ($i = 1; $i -le 6; $i++) {
+        $result = [DispConfig]::OnlyTargetById($id)
+        Start-Sleep -Milliseconds 1200
+        $a = Get-ActiveIds
+        if ($a.Count -eq 1 -and $a[0] -eq $id) { return $result }
+    }
+    return $result
 }
 
 function Resolve-Target {
@@ -156,8 +196,12 @@ if ($DryRun) {
 if (-not $onTv) {
     Write-Host '[1/3] leaving only the TV active ...' -ForegroundColor Cyan
     & $ds /extend
-    Start-Sleep -Seconds 2
-    $r = [DispConfig]::OnlyTargetById($tvId)
+    Start-Sleep -Seconds 3
+    if (-not (Wait-TargetActive $tvId)) {
+        Write-Host 'TV did not come up (powered off, wrong input, or no cable). Aborted.' -ForegroundColor Yellow
+        exit 1
+    }
+    $r = Set-Only $tvId
     Write-Host ('      ' + $r)
     if ($r -ne 'set=0') {
         Write-Host 'TV did not come up (powered off, wrong input, or no cable). Aborted.' -ForegroundColor Yellow
@@ -171,13 +215,26 @@ if (-not $onTv) {
     Write-Host '[3/3] opening Steam Big Picture ...' -ForegroundColor Cyan
     Start-Process 'steam://open/bigpicture'
 
+    if (-not $NoGuard) {
+        Start-Process powershell -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass',
+            '-File', ('"{0}"' -f (Join-Path $PSScriptRoot 'Guard-TV.ps1')),
+            '-TvId', $tvId, '-PcId', $pcId
+        ) -WindowStyle Hidden
+        Write-Host '      watchdog armed: monitor comes back if the TV drops' -ForegroundColor DarkGray
+    }
+
     Write-Host 'Done. Run again (or -ForcePc) to go back.' -ForegroundColor Green
 }
 else {
     Write-Host '[1/3] restoring extend, then keeping only the monitor ...' -ForegroundColor Cyan
     & $ds /extend
-    Start-Sleep -Seconds 2
-    Write-Host ('      ' + [DispConfig]::OnlyTargetById($pcId))
+    Start-Sleep -Seconds 3
+    if (-not (Wait-TargetActive $pcId)) {
+        Write-Host 'Monitor did not come back.' -ForegroundColor Yellow
+        exit 1
+    }
+    Write-Host ('      ' + (Set-Only $pcId))
     Start-Sleep -Seconds $WaitSeconds
 
     Write-Host '[2/3] switching audio back ...' -ForegroundColor Cyan

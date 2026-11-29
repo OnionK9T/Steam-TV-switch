@@ -135,6 +135,19 @@ Set-ItemProperty -Path 'HKCU:\Software\Microsoft\GameBar' -Name UseNexusForGameB
 .\Toggle-SteamTV.ps1 -DryRun   # 只打印会做什么，不改任何东西
 ```
 
+## 电视被关掉之后
+
+每次切换都会把「只有电视」这一布局写进 Windows 的显示配置库。所以如果电视被关掉或拔了线，系统里留下的是一个指向不存在输出的拓扑——下次开机会长时间卡在无信号上，显示器要很久才回来。
+
+两个小工具兜住这种情况：
+
+| 工具 | 何时运行 | 作用 |
+|---|---|---|
+| `Guard-TV.ps1` | 每次 `-ForceTv` 自动拉起 | 轮询拓扑；电视一旦掉线就切回显示器并退出。一切正常时完全静默。 |
+| `Recover-Display.ps1` | 可选，经 `Register-Recover.ps1` 注册 | 登录后几秒检查一次；若发现是「只有电视」的拓扑就恢复显示器。 |
+
+两者都把日志追加到脚本旁边的 `guard.log`，所以万一自动恢复失败，事后能看到原因。
+
 ## 原理（简述）
 
 Steam 大屏跟随**主显示器**，没有「在第二块屏打开」这种选项。所以想让大屏落在电视上，唯一办法是让电视在那段时间成为主显示器。
@@ -170,6 +183,8 @@ Steam 大屏跟随**主显示器**，没有「在第二块屏打开」这种选�
 | `lib/DisplayConfig.cs` | `QueryDisplayConfig` / `SetDisplayConfig` 互操作 |
 | `lib/DispInfo.cs` | `EnumDisplayDevices` / `EnumDisplaySettings` 互操作 |
 | `toggle-tv.bat` / `toggle-pc.bat` | 双击入口 |
+| `Guard-TV.ps1` | 使用中电视掉线时自动切回 |
+| `Recover-Display.ps1` / `Register-Recover.ps1` | 开机后若停在「只有电视」布局，恢复显示器 |
 
 ## 出品
 

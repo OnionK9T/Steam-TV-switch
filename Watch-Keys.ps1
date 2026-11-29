@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Poll two keys and fire Toggle-SteamTV.ps1 (TV / desktop) when they go down.
 
@@ -56,10 +56,9 @@ function Invoke-Toggle([string]$switchArg, [string]$tag) {
     if (-not $NoLog) {
         Add-Content -Path $log -Value ("{0} {1}" -f (Get-Date -Format 'HH:mm:ss.fff'), $tag)
     }
-    Start-Process powershell -ArgumentList @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass',
-        '-File', ('"' + $Script + '"'), $switchArg
-    ) -WindowStyle Hidden
+    # Start-Process cannot be used here: building the child environment trips
+    # over the NO_PROXY/no_proxy duplicate-key bug on some machines.
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $Script $switchArg | Out-Null
 }
 
 Write-Host ("watching VK=0x{0:X2} (TV) and VK=0x{1:X2} (PC) ..." -f $VkTv, $VkPc) -ForegroundColor Cyan

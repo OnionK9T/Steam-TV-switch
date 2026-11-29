@@ -135,6 +135,19 @@ Diagnostics:
 .\Toggle-SteamTV.ps1 -DryRun   # show what it would do, change nothing
 ```
 
+## When the TV disappears
+
+Every switch writes the single-TV layout into the Windows display database, so a TV that is turned off (or unplugged) leaves Windows holding a saved topology with no working output — the following boot can sit on a dead signal for a long time before the monitor comes back.
+
+Two small helpers cover that:
+
+| Helper | When it runs | What it does |
+|---|---|---|
+| `Guard-TV.ps1` | Started by every `-ForceTv` | Polls the topology; if the TV drops out, switches back to the monitor and exits. Stays silent when nothing is wrong. |
+| `Recover-Display.ps1` | Optional, via `Register-Recover.ps1` | Runs a few seconds after logon; if it finds a TV-only topology, restores the monitor. |
+
+Both append to `guard.log` next to the scripts, so a failed automatic recovery is visible after the fact.
+
 ## How it works (the short version)
 
 Steam Big Picture follows the **primary display** — there is no "open on display 2" option. So the only way to land it on the TV is to make the TV the primary display for the duration.
@@ -170,6 +183,8 @@ Step 1 is not optional: `SetDisplayConfig` returns `87` (`ERROR_INVALID_PARAMETE
 | `lib/DisplayConfig.cs` | `QueryDisplayConfig` / `SetDisplayConfig` interop |
 | `lib/DispInfo.cs` | `EnumDisplayDevices` / `EnumDisplaySettings` interop |
 | `toggle-tv.bat` / `toggle-pc.bat` | Double-click wrappers |
+| `Guard-TV.ps1` | Switch back if the TV drops out mid-session |
+| `Recover-Display.ps1` / `Register-Recover.ps1` | Restore the monitor at logon if the saved layout is TV-only |
 
 ## Credits
 
